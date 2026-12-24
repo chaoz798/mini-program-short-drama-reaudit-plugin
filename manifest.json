@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "短剧重提助手 · 微信小程序剧目提审",
   "short_name": "短剧重提助手",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "读取微信公众平台小程序短剧的提审记录，把记录中的文字、选项、图片/视频素材与剧集自动填入“发起剧目提审”页面。仅在本机页面内运行，不上传任何数据。",
   "minimum_chrome_version": "111",
   "icons": {

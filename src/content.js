@@ -1,5 +1,5 @@
 /*
- * 短剧重提助手 v1.0.0
+ * 短剧重提助手 v1.0.1
  * 微信公众平台小程序 · 短剧提审记录 → 发起剧目提审 自动填充
  *
  * 运行在页面主世界（MAIN world），不依赖任何远程服务。
@@ -9,9 +9,9 @@
   'use strict';
 
   if (window.__PLAYLET_REAUDIT_HELPER__) return;
-  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.0' };
+  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.1' };
 
-  var VERSION = '1.0.0';
+  var VERSION = '1.0.1';
   var STORE_KEY = '__playlet_reaudit_record_v1';
   var SETTINGS_KEY = '__playlet_reaudit_settings_v1';
   var MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 页面限制：单文件 10MB
@@ -913,7 +913,9 @@
         return false;
       }
       log('失败/中止：' + msg, 'err');
-      try { console.error('[重提助手]', e); } catch (x) { /* ignore */ }
+      // 注意：不要用 console.error——扩展管理页会把被捕获的 console.error 也标成红色“错误”。
+      // 真实错误已经写入浮窗日志（log(..., 'err')），这里仅用 warn 保留调试信息。
+      try { console.warn('[重提助手] 已捕获并记录到浮窗日志：', e); } catch (x) { /* ignore */ }
       return false;
     } finally {
       runtime.busy = false;
@@ -994,6 +996,21 @@
   // ---------------------------------------------------------------------------
   // 启动
   // ---------------------------------------------------------------------------
+  function safeTick() {
+    // tick 是 async；任何未预期的异常都不能变成未处理的 Promise 拒绝（会显示在扩展管理页的“错误”里）。
+    try {
+      var p = tick();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function (e) {
+          try { console.warn('[重提助手] tick 已捕获异常：', e); } catch (x) { /* ignore */ }
+          try { log('后台巡检异常：' + (e && e.message || e), 'err'); } catch (x2) { /* ignore */ }
+        });
+      }
+    } catch (e) {
+      try { console.warn('[重提助手] tick 同步异常：', e); } catch (x) { /* ignore */ }
+    }
+  }
+
   function boot() {
     try { initUI(); } catch (e) { /* UI 注入失败不影响继续尝试 */ }
     var saved = loadSaved();
@@ -1003,8 +1020,8 @@
       log('就绪。输入提审记录 ID 或详情页 URL 读取记录。', 'info');
     }
     try { if (routeName() === 'detail') log('当前为提审记录详情页：可直接点“读取记录”。', 'info'); } catch (e) { /* ignore */ }
-    tick();
-    setInterval(function () { tick(); }, 1200);
+    safeTick();
+    setInterval(safeTick, 1200);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
