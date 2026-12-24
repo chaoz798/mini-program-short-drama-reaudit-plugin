@@ -1,5 +1,5 @@
 /*
- * 短剧重提助手 v1.0.2
+ * 短剧重提助手 v1.0.3
  * 微信公众平台小程序 · 短剧提审记录 → 发起剧目提审 自动填充
  *
  * 运行在页面主世界（MAIN world），不依赖任何远程服务。
@@ -9,9 +9,9 @@
   'use strict';
 
   if (window.__PLAYLET_REAUDIT_HELPER__) return;
-  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.2' };
+  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.3' };
 
-  var VERSION = '1.0.2';
+  var VERSION = '1.0.3';
   var STORE_KEY = '__playlet_reaudit_record_v1';
   var SETTINGS_KEY = '__playlet_reaudit_settings_v1';
   var MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 页面限制：单文件 10MB
@@ -87,6 +87,17 @@
     try { d = w.document; } catch (e) { return null; }
     if (!d || !d.querySelector('#app')) return null;
     return { w: w, d: d };
+  }
+
+  function isContextCurrent(d) {
+    // Wujie 的 document 可能是代理对象：不要用 w.document === d 判定是否刷新（不同代理包装同一 DOM 会误判）。
+    // 用当前活跃文档的根节点是否仍包含启动时的 documentElement 来判断；旧文档被替换后 contains 为 false。
+    try {
+      var c = getCtx();
+      if (!c || !c.d) return false;
+      if (c.d === d) return true;
+      return !!(c.d.documentElement && d.documentElement && c.d.documentElement.contains(d.documentElement));
+    } catch (e) { return false; }
   }
 
   function isVisible(el) {
@@ -517,9 +528,7 @@
     while (Date.now() < end) {
       if (runtime.cancelled) throw new Error('任务已停止');
       await sleep(450);
-      var currentDoc = null;
-      try { currentDoc = w.document; } catch (e) { currentDoc = null; }
-      if (!input.isConnected || (currentDoc && input.ownerDocument !== currentDoc)) {
+      if (!input.isConnected || !isContextCurrent(input.ownerDocument)) {
         var stale = new Error('页面在素材上传期间刷新/切换了文档');
         stale.stale = true;
         throw stale;
@@ -547,9 +556,7 @@
     var end = Date.now() + (timeoutMs || 15000);
     while (Date.now() < end) {
       if (runtime.cancelled) return null;
-      var curDoc = null;
-      try { curDoc = w.document; } catch (e) { curDoc = null; }
-      if (curDoc && curDoc !== d) { var stale = new Error('页面文档已刷新'); stale.stale = true; throw stale; }
+      if (!isContextCurrent(d)) { var stale = new Error('页面文档已刷新'); stale.stale = true; throw stale; }
       var t = findUploader(w, d, prefix, containerEl);
       if (t) return t;
       await sleep(250);
@@ -712,9 +719,7 @@
     var tEnd = Date.now() + 20000;
     while (Date.now() < tEnd) {
       if (runtime.cancelled) throw new Error('任务已停止');
-      var curDoc = null;
-      try { curDoc = w.document; } catch (e) { curDoc = null; }
-      if (curDoc && curDoc !== d) { var stale = new Error('页面文档已刷新'); stale.stale = true; throw stale; }
+      if (!isContextCurrent(d)) { var stale = new Error('页面文档已刷新'); stale.stale = true; throw stale; }
       target = findUploader(w, d, label);
       if (target) break;
       await sleep(300);
@@ -899,16 +904,16 @@
       log('开始填入记录 ' + rec._id + '：' + (rec.name || ''), 'step');
       // 微前端（Wujie）是异步挂载的，且加载期间可能替换 document：等同一个上下文连续稳定
       // 一段时间、关键上传子组件都已挂载后再开始，避免拿到很快失效的旧上下文。
-      var ctx = await getStableCtx(45000, 1800);
-      if (!ctx) throw new Error('未找到稳定的第 1 步提审表单（请确认当前在“发起剧目提审/重新提审”的“剧目信息填写”步骤，并等待页面加载完成）');
+      var ctx = await getStableCtx(60000);
+      if (!ctx) throw new Error('未找到第 1 步提审表单（请确认当前在“发起剧目提审/重新提审”的“剧目信息填写”步骤，并等待页面加载完成）' + (runtime.lastDiag ? '；诊断：' + runtime.lastDiag : ''));
       var w = ctx.w, d = ctx.d;
 
       await fillStep1Base(w, d, rec);
-      if (w.document !== d) { var se1 = new Error('页面已刷新'); se1.stale = true; throw se1; }
+      if (!isContextCurrent(d)) { var se1 = new Error('页面已刷新'); se1.stale = true; throw se1; }
       log('文本字段与选项已写入', 'ok');
 
       await fillUploads(w, d, rec);
-      if (w.document !== d) { var se2 = new Error('页面已刷新'); se2.stale = true; throw se2; }
+      if (!isContextCurrent(d)) { var se2 = new Error('页面已刷新'); se2.stale = true; throw se2; }
 
       log('第 1 步内容与素材填入完成', 'ok');
       if (settings.autoAgree) {
@@ -938,25 +943,33 @@
     }
   }
 
-  async function getStableCtx(timeoutMs, stableMs) {
+  async function getStableCtx(timeoutMs) {
+    // v1.0.3：不再要求 c.w / c.d / documentElement 引用在若干秒内保持同一身份！
+    // 微前端/Wujie 或调试环境可能每次读取 w.document 都返回不同的代理包装、或高频重建子文档，
+    // 旧逻辑会永远等不到“同一引用连续 1.8 秒”而误报“未找到稳定表单”（即使表单明明可见）。
+    // 现在只要在超时内任意一刻拿到 Wujie 上下文且第 1 步表单可见就立即开始；
+    // 开始后若页面真的刷新/切换文档，fillStep1Base/fillUploads 的 stale 检查会捕获并自动重试。
     var start = Date.now();
-    var needStable = stableMs || 1800;
-    var lastW = null, lastD = null, lastRoot = null, since = 0;
-    while (Date.now() - start < (timeoutMs || 30000)) {
-      if (runtime.cancelled) return null;
+    var timeout = timeoutMs || 60000;
+    var polls = 0, ctxOk = 0, formOk = 0, lastFormReason = '';
+    while (Date.now() - start < timeout) {
+      if (runtime.cancelled) { runtime.lastDiag = '已手动停止'; return null; }
+      polls++;
       var c = getCtx();
-      if (c && isStep1Form(c.d)) {
-        // 只检查“第 1 步表单存在且上下文连续稳定”，不再要求上传子组件已挂载：
-        // 关闭“AI内容声明”等条件下 AI制作证明/部分上传区可能是条件渲染的，旧逻辑会永远等不到而超时。
-        var root = c.d.documentElement;
-        if (c.w === lastW && c.d === lastD && root === lastRoot) {
-          if (Date.now() - since >= needStable) return c;
-        } else {
-          lastW = c.w; lastD = c.d; lastRoot = root; since = Date.now();
+      if (c) {
+        ctxOk++;
+        if (isStep1Form(c.d)) {
+          formOk++;
+          runtime.lastDiag = '';
+          return c;
         }
-      } else { lastW = null; lastD = null; lastRoot = null; }
+        lastFormReason = '已拿到页面上下文但表单输入框不可见（可能仍在加载，或当前不在第1步）';
+      } else {
+        lastFormReason = '尚未拿到 window.__MICRO_APP_PROXY_WINDOW__.document 或其中 #app（微前端尚未挂载）';
+      }
       await sleep(300);
     }
+    runtime.lastDiag = '轮询' + polls + '次，拿到上下文' + ctxOk + '次，表单可见' + formOk + '次；' + lastFormReason;
     return null;
   }
 
