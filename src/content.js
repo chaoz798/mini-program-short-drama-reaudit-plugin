@@ -1,5 +1,5 @@
 /*
- * 短剧重提助手 v1.0.3
+ * 短剧重提助手 v1.0.4
  * 微信公众平台小程序 · 短剧提审记录 → 发起剧目提审 自动填充
  *
  * 运行在页面主世界（MAIN world），不依赖任何远程服务。
@@ -9,9 +9,9 @@
   'use strict';
 
   if (window.__PLAYLET_REAUDIT_HELPER__) return;
-  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.3' };
+  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.4' };
 
-  var VERSION = '1.0.3';
+  var VERSION = '1.0.4';
   var STORE_KEY = '__playlet_reaudit_record_v1';
   var SETTINGS_KEY = '__playlet_reaudit_settings_v1';
   var MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 页面限制：单文件 10MB
@@ -200,8 +200,12 @@
 
   function setPanelCollapsed(collapsed) {
     if (!ui.body) return;
+    collapsed = !!collapsed;
+    if (ui.wrap) ui.wrap.classList.toggle('is-collapsed', collapsed);
     ui.body.style.display = collapsed ? 'none' : '';
-    ui.toggle.textContent = collapsed ? '展开' : '收起';
+    ui.toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    ui.toggle.setAttribute('aria-label', collapsed ? '展开短剧重提助手' : '收起短剧重提助手');
+    ui.toggle.title = collapsed ? '展开短剧重提助手' : '收起短剧重提助手';
   }
 
   function ensureUIAttached() {
@@ -259,6 +263,16 @@
       + '.prh-ver{font-size:11px;font-weight:400;opacity:.8;margin-left:6px}'
       + '.prh-head button{border:0;background:rgba(255,255,255,.18);color:#fff;border-radius:7px;padding:3px 10px;font-size:12px;cursor:pointer}'
       + '.prh-head button:hover{background:rgba(255,255,255,.3)}'
+      + '.prh-toggle-glyph{display:none}'
+      + '.prh-wrap.is-collapsed{width:58px;max-width:none}'
+      + '.prh-wrap.is-collapsed .prh-panel{width:58px;height:58px;border:0;border-radius:50%;box-shadow:0 10px 28px rgba(15,23,42,.3),0 0 0 3px rgba(255,255,255,.85)}'
+      + '.prh-wrap.is-collapsed .prh-head{width:58px;height:58px;padding:0;border-radius:50%;justify-content:center;background:linear-gradient(145deg,#14b8a6 0%,#0f766e 52%,#0b7ea3 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}'
+      + '.prh-wrap.is-collapsed .prh-title{display:none}'
+      + '.prh-wrap.is-collapsed .prh-head button{position:relative;display:flex;align-items:center;justify-content:center;width:58px;height:58px;padding:0;border-radius:50%;background:transparent;transition:transform .15s ease,background .15s ease}'
+      + '.prh-wrap.is-collapsed .prh-head button:hover{background:rgba(255,255,255,.12);transform:scale(1.04)}'
+      + '.prh-wrap.is-collapsed .prh-toggle-glyph{display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;line-height:1;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.2)}'
+      + '.prh-wrap.is-collapsed .prh-toggle-text{display:none}'
+      + '.prh-wrap.is-collapsed .prh-head button::after{content:"";position:absolute;right:9px;top:9px;width:8px;height:8px;border-radius:50%;background:#99f6e4;box-shadow:0 0 0 2px rgba(255,255,255,.5)}'
       + '.prh-body{padding:12px 14px 10px}'
       + '.prh-row{display:flex;gap:8px;align-items:center}'
       + '.prh-input{flex:1;min-width:0;height:34px;border:1px solid #cbd5e1;border-radius:8px;padding:0 10px;font-size:13px;color:#0f172a;background:#fff;outline:none}'
@@ -289,7 +303,7 @@
     var html = ''
       + '<style>' + css + '</style>'
       + '<div class="prh-wrap"><div class="prh-panel">'
-      + '<div class="prh-head"><span class="prh-title">短剧重提助手<span class="prh-ver">v' + VERSION + '</span></span><button type="button" id="prh-toggle">收起</button></div>'
+      + '<div class="prh-head"><span class="prh-title">短剧重提助手<span class="prh-ver">v' + VERSION + '</span></span><button type="button" id="prh-toggle" aria-label="收起短剧重提助手" aria-expanded="true" title="收起短剧重提助手"><span class="prh-toggle-glyph" aria-hidden="true">重</span><span class="prh-toggle-text">收起</span></button></div>'
       + '<div class="prh-body" id="prh-body">'
       + '<div class="prh-row"><input class="prh-input" id="prh-id" placeholder="提审记录 ID 或详情页 URL"><button type="button" class="prh-btn primary" id="prh-load">读取记录</button></div>'
       + '<div class="prh-rec" id="prh-rec"></div>'
@@ -309,6 +323,7 @@
 
     ui.host = host;
     ui.sr = sr;
+    ui.wrap = sr.querySelector('.prh-wrap');
     ui.body = sr.getElementById('prh-body');
     ui.idInput = sr.getElementById('prh-id');
     ui.loadBtn = sr.getElementById('prh-load');
@@ -336,7 +351,7 @@
 
     ui.toggle.addEventListener('click', function (ev) {
       ev.stopPropagation();
-      setPanelCollapsed(ui.body.style.display !== 'none');
+      setPanelCollapsed(!ui.wrap.classList.contains('is-collapsed'));
     });
     ui.stopBtn.addEventListener('click', function () {
       runtime.cancelled = true;
