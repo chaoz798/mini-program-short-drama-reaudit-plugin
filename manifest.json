@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "短剧重提助手 · 微信小程序剧目提审",
+  "short_name": "短剧重提助手",
+  "version": "1.0.0",
+  "description": "读取微信公众平台小程序短剧的提审记录，把记录中的文字、选项、图片/视频素材与剧集自动填入“发起剧目提审”页面。仅在本机页面内运行，不上传任何数据。",
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "短剧重提助手：打开微信提审页后使用右下角浮窗"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://mp.weixin.qq.com/wxamp/webpocnew/*"
+      ],
+      "js": [
+        "src/content.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+
+# Build artifacts / local packages
+*.zip
+*.crx
+*.pem
+dist/
+node_modules/
+
+# Local logs / private data (never commit cookies, tokens, exported records)
+*.log
+cookies*.json
+*token*.json
+private/
