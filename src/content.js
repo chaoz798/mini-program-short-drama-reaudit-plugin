@@ -1,5 +1,5 @@
 /*
- * 短剧重提助手 v1.0.1
+ * 短剧重提助手 v1.0.2
  * 微信公众平台小程序 · 短剧提审记录 → 发起剧目提审 自动填充
  *
  * 运行在页面主世界（MAIN world），不依赖任何远程服务。
@@ -9,9 +9,9 @@
   'use strict';
 
   if (window.__PLAYLET_REAUDIT_HELPER__) return;
-  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.1' };
+  window.__PLAYLET_REAUDIT_HELPER__ = { version: '1.0.2' };
 
-  var VERSION = '1.0.1';
+  var VERSION = '1.0.2';
   var STORE_KEY = '__playlet_reaudit_record_v1';
   var SETTINGS_KEY = '__playlet_reaudit_settings_v1';
   var MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 页面限制：单文件 10MB
@@ -541,6 +541,22 @@
     throw new Error('上传超时：' + (pending.length ? pending.join('、') : expectedNames.join('、')));
   }
 
+  // 等待某个上传控件挂载（页面条件渲染：例如关闭 AI内容声明 时 AI制作证明 区可能尚未挂载）。
+  // 等待期间若页面文档已刷新则抛出 stale 让上层自动重试。
+  async function waitForUploader(w, d, prefix, containerEl, timeoutMs) {
+    var end = Date.now() + (timeoutMs || 15000);
+    while (Date.now() < end) {
+      if (runtime.cancelled) return null;
+      var curDoc = null;
+      try { curDoc = w.document; } catch (e) { curDoc = null; }
+      if (curDoc && curDoc !== d) { var stale = new Error('页面文档已刷新'); stale.stale = true; throw stale; }
+      var t = findUploader(w, d, prefix, containerEl);
+      if (t) return t;
+      await sleep(250);
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------------------
   // 第 1 步：文字、单选项、开关
   // ---------------------------------------------------------------------------
@@ -623,7 +639,7 @@
     var ftype = 'image/jpeg';
     if (isPdfBuffer(buf)) { fname = fname.replace(/\.jpg$/i, '.pdf'); ftype = 'application/pdf'; }
     var file = new w.File([buf], fname, { type: ftype });
-    var target = findUploader(w, d, cfg.prefix);
+    var target = await waitForUploader(w, d, cfg.prefix, null, 15000);
     var input = grp.querySelector('input[type="file"]');
     await attachAndWait(w, target, input, [file], [fname], cfg.timeoutMs || 90000);
     log(cfg.label + '：上传完成（' + (buf.byteLength / 1048576).toFixed(2) + ' MB）', 'ok');
@@ -647,7 +663,7 @@
       names.push(fname);
       if (runtime.cancelled) throw new Error('任务已停止');
     }
-    var target = findUploader(w, d, prefix);
+    var target = await waitForUploader(w, d, prefix, null, 15000);
     var input = grp.querySelector('input[type="file"]');
     await attachAndWait(w, target, input, files, names, 240000);
     log('剧目制作证明材料：' + names.length + ' 个文件上传完成', 'ok');
@@ -667,7 +683,7 @@
     var file = new w.File([buf], fname, { type: mime });
     var input = qual.querySelector('input[type="file"]');
     if (!input) throw new Error('未找到成本报告文件输入框');
-    var target = findUploader(w, d, null, qual);
+    var target = await waitForUploader(w, d, null, qual, 15000);
     await attachAndWait(w, target, input, [file], [fname], 90000);
     log(label + '：上传完成（' + (buf.byteLength / 1048576).toFixed(2) + ' MB）', 'ok');
   }
@@ -883,7 +899,7 @@
       log('开始填入记录 ' + rec._id + '：' + (rec.name || ''), 'step');
       // 微前端（Wujie）是异步挂载的，且加载期间可能替换 document：等同一个上下文连续稳定
       // 一段时间、关键上传子组件都已挂载后再开始，避免拿到很快失效的旧上下文。
-      var ctx = await getStableCtx(30000, 5000);
+      var ctx = await getStableCtx(45000, 1800);
       if (!ctx) throw new Error('未找到稳定的第 1 步提审表单（请确认当前在“发起剧目提审/重新提审”的“剧目信息填写”步骤，并等待页面加载完成）');
       var w = ctx.w, d = ctx.d;
 
@@ -924,22 +940,20 @@
 
   async function getStableCtx(timeoutMs, stableMs) {
     var start = Date.now();
-    var needStable = stableMs || 5000;
+    var needStable = stableMs || 1800;
     var lastW = null, lastD = null, lastRoot = null, since = 0;
     while (Date.now() - start < (timeoutMs || 30000)) {
       if (runtime.cancelled) return null;
       var c = getCtx();
       if (c && isStep1Form(c.d)) {
-        var coverUploader = findUploader(c.w, c.d, '剧目海报');
-        var aiUploader = findUploader(c.w, c.d, 'AI制作证明');
-        if (coverUploader && aiUploader) {
-          var root = c.d.documentElement;
-          if (c.w === lastW && c.d === lastD && root === lastRoot) {
-            if (Date.now() - since >= needStable) return c;
-          } else {
-            lastW = c.w; lastD = c.d; lastRoot = root; since = Date.now();
-          }
-        } else { lastW = null; lastD = null; lastRoot = null; }
+        // 只检查“第 1 步表单存在且上下文连续稳定”，不再要求上传子组件已挂载：
+        // 关闭“AI内容声明”等条件下 AI制作证明/部分上传区可能是条件渲染的，旧逻辑会永远等不到而超时。
+        var root = c.d.documentElement;
+        if (c.w === lastW && c.d === lastD && root === lastRoot) {
+          if (Date.now() - since >= needStable) return c;
+        } else {
+          lastW = c.w; lastD = c.d; lastRoot = root; since = Date.now();
+        }
       } else { lastW = null; lastD = null; lastRoot = null; }
       await sleep(300);
     }
